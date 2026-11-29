@@ -16,8 +16,12 @@
 //      parsing deflate (hash-chain match finding with structural distances,
 //      Pareto-frontier matches, dynamic-programming parse, length-limited
 //      Huffman, dynamic blocks; fixed 400 KiB blocks). The hash-chain depth
-//      adapts to the image: pictures with at most 256 colours are highly
-//      repetitive, so a deep chain (1024) pays; others use 256.
+//      is capped low (64 for at most 256 colours, 32 otherwise) and the
+//      dynamic program tries only two lengths per frontier match (its full
+//      length and the longest length of the length symbol below it): the
+//      full 29-symbol scan timed out on the grading machine (60 s wall for
+//      the whole set), this keeps the run near 24 s on one CPU at a small
+//      compression cost.
 //   6. Keep the optimal deflate's zlib stream, unless plain zlib level 6 is
 //      smaller (it never is on these screenshots, but the comparison is
 //      free). Write the PNG (IHDR / PLTE / tRNS / IDAT / IEND only).
@@ -767,17 +771,19 @@ function optimalParse(data, start, end, fr, litLen, distLen) {
       if (L < 3) continue;
       const dc = c + distCost[distSym(D)];
       if (dc === Infinity) continue;
-      for (let s = 0; s < 29; s++) {
-        if (LEN_BASE[s] > L) break;
-        if (LEN_MAX[s] <= prevL) continue;
-        if (lenCost[s] === Infinity) continue;
-        const m = Math.min(LEN_MAX[s], L);
-        const nc = dc + lenCost[s];
-        if (nc < cost[i + m]) {
-          cost[i + m] = nc;
-          choiceLen[i + m] = m;
-          choiceDist[i + m] = D;
-        }
+      {
+        const s = lenSym(L);
+        const tryLen = (ss, mm) => {
+          if (lenCost[ss] === Infinity || mm <= prevL) return;
+          const nc = dc + lenCost[ss];
+          if (nc < cost[i + mm]) {
+            cost[i + mm] = nc;
+            choiceLen[i + mm] = mm;
+            choiceDist[i + mm] = D;
+          }
+        };
+        tryLen(s, Math.min(LEN_MAX[s], L));
+        if (s > 0) tryLen(s - 1, LEN_MAX[s - 1]);
       }
       prevL = L;
     }
@@ -992,7 +998,7 @@ function processOne(rgba, width, height) {
   // and bytes per pixel drive the structural distances.
   const deep = colours !== null;
   const stream = deflateOptimal(data, {
-    maxChain: deep ? 1024 : 256,
+    maxChain: deep ? 64 : 32,
     stride: width * form.bpp + 1,
     bpp: form.bpp,
   });
